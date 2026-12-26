@@ -57,6 +57,42 @@ inline float GetWindowDpiScale(HWND hwnd) {
     return static_cast<float>(GetWindowDpiSafe(hwnd)) / 96.0f;
 }
 
+inline float GetMonitorDpiScaleAtPoint(POINT pt) {
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (mon) {
+        HMODULE shcore = LoadLibraryW(L"shcore.dll");
+        if (shcore) {
+            using FnGetDpiForMonitor = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+            auto fn = reinterpret_cast<FnGetDpiForMonitor>(GetProcAddress(shcore, "GetDpiForMonitor"));
+            UINT dpiX = 96, dpiY = 96;
+            HRESULT hr = fn ? fn(mon, 0 /*MDT_EFFECTIVE_DPI*/, &dpiX, &dpiY) : E_FAIL;
+            FreeLibrary(shcore);
+            if (SUCCEEDED(hr) && dpiX > 0) {
+                return std::clamp(static_cast<float>(dpiX) / 96.0f, 1.0f, 3.0f);
+            }
+        }
+    }
+    return std::clamp(GetWindowDpiScale(nullptr), 1.0f, 3.0f);
+}
+
+inline void ForceForegroundWindow(HWND hwnd) {
+    if (!hwnd) return;
+    HWND fg = GetForegroundWindow();
+    DWORD curTid = GetCurrentThreadId();
+    DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    bool attached = false;
+    if (fgTid != 0 && fgTid != curTid) {
+        attached = (AttachThreadInput(curTid, fgTid, TRUE) != FALSE);
+    }
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    SetFocus(hwnd);
+    if (attached) {
+        AttachThreadInput(curTid, fgTid, FALSE);
+    }
+}
+
 inline int ScalePx(int px, float scale) {
     return static_cast<int>(px * scale + 0.5f);
 }

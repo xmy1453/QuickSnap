@@ -329,6 +329,19 @@ void TestSettingsAndToastWindows() {
     Report("Settings & Toast window creation", opened && closed);
 }
 
+void TestResizeBGRA() {
+    ImageBGRA src = MakeTestFrame(320, 240, 20, 40, 80, 100, 80);
+    ImageBGRA dst;
+    ResizeBGRA(src, 160, 120, dst);
+    bool ok = !dst.empty() && dst.width == 160 && dst.height == 120;
+    // Check center of resized red box (src x=100..160 -> dst x=50..80, y=40..62)
+    if (ok) {
+        const uint8_t* p = dst.pixels.data() + static_cast<size_t>(50) * dst.stride() + static_cast<size_t>(65) * 4;
+        ok = (p[2] > 200 && p[1] < 100 && p[0] < 120 && p[3] == 255);
+    }
+    Report("ResizeBGRA downscale", ok);
+}
+
 } // namespace
 
 int wmain() {
@@ -343,6 +356,7 @@ int wmain() {
     TestClipboardRoundTrip();
     TestAnnotationFlattenAndPng();
     TestSettingsAndToastWindows();
+    TestResizeBGRA();
     std::printf("=== Summary: %d passed, %d failed ===\n", gPassed, gFailed);
 
     CoUninitialize();

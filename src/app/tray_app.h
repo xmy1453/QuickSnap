@@ -37,6 +37,7 @@ private:
     HWND hwnd_ = nullptr;
     HINSTANCE hInst_ = nullptr;
     UINT taskbarCreatedMsg_ = 0;
+    UINT notifyRunningMsg_ = 0;
 
     AppConfig cfg_;
     HotkeyManager hotkeys_;

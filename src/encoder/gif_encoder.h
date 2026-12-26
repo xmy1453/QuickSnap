@@ -46,10 +46,10 @@ private:
     struct RGB { uint8_t r, g, b; };
 
     bool FlushPendingFrame();
-    void BuildPalette(const ImageBGRA& frame, const RectI& region);
-    void RebuildLut();
-    double MeasurePaletteError(const ImageBGRA& frame, const RectI& region) const;
-    int NearestColorIndex(uint8_t r, uint8_t g, uint8_t b) const;
+    void BuildPalette(const ImageBGRA& frame, const RectI& region, RGB outPalette[256], std::vector<int16_t>& outLut);
+    double MeasurePaletteError(const ImageBGRA& frame, const RectI& region, const RGB palette[256], std::vector<int16_t>& lut) const;
+    int NearestColorIndex(uint8_t r, uint8_t g, uint8_t b, const RGB palette[256], std::vector<int16_t>& lut) const;
+    void WriteGifHeaderWithGct();
     void WriteBytes(const void* data, size_t len);
     void WriteU16(uint16_t v);
     void WriteLzwSubBlocks(const std::vector<uint8_t>& indices, int minCodeSize);
@@ -60,9 +60,9 @@ private:
     int height_ = 0;
     int quality_ = 1;
     bool active_ = false;
+    bool headerWritten_ = false;
     bool hasPending_ = false;
     bool hasWrittenFirst_ = false;
-    bool paletteDirty_ = true;
     int pendingDelayMs_ = 0;
     int frameCount_ = 0;
     int rawFrames_ = 0;
@@ -70,8 +70,10 @@ private:
 
     ImageBGRA pendingFrame_;
     ImageBGRA lastWrittenFrame_;
-    RGB palette_[256]{};
-    std::vector<int16_t> lut_; // 32768 entries (RGB555 -> palette index 0..254)
+    RGB globalPalette_[256]{};
+    RGB localPalette_[256]{};
+    std::vector<int16_t> globalLut_; // 32768 entries (RGB555 -> palette index 0..254)
+    std::vector<int16_t> localLut_;
     std::vector<uint8_t> indexedBuf_;
 
     // Reusable LZW hash table
@@ -90,6 +92,7 @@ public:
     void Resume();
     bool IsPaused() const noexcept { return paused_.load(); }
     bool IsRunning() const noexcept { return running_.load(); }
+    bool IsAutoStopped() const noexcept { return autoStopped_.load(); }
     bool IsUsingDxgi() const noexcept { return usingDxgi_.load(); }
 
     uint64_t ElapsedMs() const noexcept { return elapsedMs_.load(); }
@@ -110,6 +113,7 @@ private:
     std::atomic<bool> running_{ false };
     std::atomic<bool> stopRequested_{ false };
     std::atomic<bool> cancelRequested_{ false };
+    std::atomic<bool> autoStopped_{ false };
     std::atomic<bool> paused_{ false };
     std::atomic<bool> usingDxgi_{ false };
     std::atomic<uint64_t> elapsedMs_{ 0 };

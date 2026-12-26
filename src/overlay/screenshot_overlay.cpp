@@ -4,6 +4,7 @@
 #include "clipboard/clipboard.h"
 #include "common/dpi.h"
 
+#include <commctrl.h>
 #include <commdlg.h>
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,7 @@ namespace {
 
 constexpr const wchar_t* kOverlayClass = L"QuickSnap_ScreenshotOverlay";
 constexpr int kEditCtrlId = 2001;
+constexpr int kEscHotkeyId = 9001;
 
 const D2D1_COLOR_F kPaletteColors[6] = {
     { 0.96f, 0.25f, 0.37f, 1.0f }, // Rose Red
@@ -85,6 +87,7 @@ bool ScreenshotOverlay::Start(HWND appHwnd, const AppConfig& cfg, Callback onCom
 
     POINT pt{};
     GetCursorPos(&pt);
+    uiScale_ = GetMonitorDpiScaleAtPoint(pt);
     cursorPt_ = { pt.x - virtualBounds_.x, pt.y - virtualBounds_.y };
     RectI localBounds{ 0, 0, virtualBounds_.w, virtualBounds_.h };
     hoverRect_ = HitTestSnapRect(snapRects_, cursorPt_.x, cursorPt_.y, localBounds);
@@ -102,8 +105,8 @@ bool ScreenshotOverlay::Start(HWND appHwnd, const AppConfig& cfg, Callback onCom
 
     CreateRenderResources();
     ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
-    SetFocus(hwnd_);
+    ForceForegroundWindow(hwnd_);
+    escHotkeyRegistered_ = (RegisterHotKey(hwnd_, kEscHotkeyId, 0, VK_ESCAPE) != FALSE);
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
 }
@@ -154,7 +157,7 @@ bool ScreenshotOverlay::CreateRenderResources() {
         dwriteFactory_->CreateTextFormat(
             L"Microsoft YaHei UI", nullptr,
             DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            13.0f, L"zh-CN", uiFont_.ReleaseAndGetAddressOf()
+            14.5f * uiScale_, L"zh-CN", uiFont_.ReleaseAndGetAddressOf()
         );
         if (uiFont_) {
             uiFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -163,7 +166,7 @@ bool ScreenshotOverlay::CreateRenderResources() {
         dwriteFactory_->CreateTextFormat(
             L"Consolas", nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            12.0f, L"en-US", smallFont_.ReleaseAndGetAddressOf()
+            13.0f * uiScale_, L"en-US", smallFont_.ReleaseAndGetAddressOf()
         );
     }
     return true;
@@ -185,25 +188,26 @@ void ScreenshotOverlay::UpdateToolbarLayout() {
 
     if (selRect_.empty()) return;
 
+    const float sc = uiScale_;
     struct BtnDef { ActionId id; const wchar_t* label; float w; };
     const BtnDef defs[] = {
-        { ActionId::ToolRect,    L"矩形", 46.0f },
-        { ActionId::ToolEllipse, L"椭圆", 46.0f },
-        { ActionId::ToolArrow,   L"箭头", 46.0f },
-        { ActionId::ToolPen,     L"画笔", 46.0f },
-        { ActionId::ToolMosaic,  L"马赛克", 58.0f },
-        { ActionId::ToolText,    L"文字", 46.0f },
-        { ActionId::Undo,        L"撤销", 46.0f },
-        { ActionId::Redo,        L"重做", 46.0f },
-        { ActionId::Save,        L"保存", 48.0f },
-        { ActionId::Cancel,      L"取消", 48.0f },
-        { ActionId::Copy,        L"复制 ✓", 66.0f }
+        { ActionId::ToolRect,    L"矩形",   52.0f * sc },
+        { ActionId::ToolEllipse, L"椭圆",   52.0f * sc },
+        { ActionId::ToolArrow,   L"箭头",   52.0f * sc },
+        { ActionId::ToolPen,     L"画笔",   52.0f * sc },
+        { ActionId::ToolMosaic,  L"马赛克", 66.0f * sc },
+        { ActionId::ToolText,    L"文字",   52.0f * sc },
+        { ActionId::Undo,        L"撤销",   52.0f * sc },
+        { ActionId::Redo,        L"重做",   52.0f * sc },
+        { ActionId::Save,        L"保存",   54.0f * sc },
+        { ActionId::Cancel,      L"取消",   54.0f * sc },
+        { ActionId::Copy,        L"复制 ✓", 76.0f * sc }
     };
 
-    float padX = 8.0f;
-    float gap = 3.0f;
-    float divGap = 10.0f;
-    float barH = 38.0f;
+    float padX = 10.0f * sc;
+    float gap = 4.0f * sc;
+    float divGap = 12.0f * sc;
+    float barH = 42.0f * sc;
     float totalW = padX * 2;
     for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); ++i) {
         totalW += defs[i].w;
@@ -211,24 +215,25 @@ void ScreenshotOverlay::UpdateToolbarLayout() {
         else if (i + 1 < sizeof(defs) / sizeof(defs[0])) totalW += gap;
     }
 
+    float margin = 8.0f * sc;
     float bx = static_cast<float>(selRect_.right()) - totalW;
-    bx = std::clamp(bx, 8.0f, std::max(8.0f, static_cast<float>(virtualBounds_.w) - totalW - 8.0f));
-    float by = static_cast<float>(selRect_.bottom()) + 8.0f;
+    bx = std::clamp(bx, margin, std::max(margin, static_cast<float>(virtualBounds_.w) - totalW - margin));
+    float by = static_cast<float>(selRect_.bottom()) + margin;
     bool placedAbove = false;
-    if (by + barH + 46.0f > virtualBounds_.h) {
-        float aboveY = static_cast<float>(selRect_.y) - barH - 8.0f;
-        if (aboveY >= 8.0f) {
+    if (by + barH + 48.0f * sc > virtualBounds_.h) {
+        float aboveY = static_cast<float>(selRect_.y) - barH - margin;
+        if (aboveY >= margin) {
             by = aboveY;
             placedAbove = true;
         } else {
-            by = static_cast<float>(selRect_.bottom()) - barH - 8.0f;
+            by = static_cast<float>(selRect_.bottom()) - barH - margin;
         }
     }
 
     toolbarRect_ = D2D1_RECT_F{ bx, by, bx + totalW, by + barH };
     float curX = bx + padX;
     for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); ++i) {
-        D2D1_RECT_F r{ curX, by + 4.0f, curX + defs[i].w, by + barH - 4.0f };
+        D2D1_RECT_F r{ curX, by + 4.0f * sc, curX + defs[i].w, by + barH - 4.0f * sc };
         toolbarBtns_.push_back({ defs[i].id, r, defs[i].label });
         curX += defs[i].w;
         if (i == 5 || i == 7) curX += divGap;
@@ -236,44 +241,46 @@ void ScreenshotOverlay::UpdateToolbarLayout() {
     }
 
     if (activeTool_ != ToolType::None) {
-        float subW = 286.0f;
-        float subH = 34.0f;
-        float sx = std::clamp(bx, 8.0f, std::max(8.0f, static_cast<float>(virtualBounds_.w) - subW - 8.0f));
-        float sy = placedAbove ? (by - subH - 6.0f) : (by + barH + 6.0f);
-        if (sy < 6.0f) sy = by + barH + 6.0f;
+        float subW = 304.0f * sc;
+        float subH = 38.0f * sc;
+        float sx = std::clamp(bx, margin, std::max(margin, static_cast<float>(virtualBounds_.w) - subW - margin));
+        float sy = placedAbove ? (by - subH - 6.0f * sc) : (by + barH + 6.0f * sc);
+        if (sy < 6.0f * sc) sy = by + barH + 6.0f * sc;
         subBarRect_ = D2D1_RECT_F{ sx, sy, sx + subW, sy + subH };
 
-        float px = sx + 12.0f;
+        float px = sx + 14.0f * sc;
         float cy = sy + subH * 0.5f;
         for (int i = 0; i < 6; ++i) {
-            swatchRects_.push_back(D2D1_RECT_F{ px, cy - 10.0f, px + 20.0f, cy + 10.0f });
-            px += 27.0f;
+            swatchRects_.push_back(D2D1_RECT_F{ px, cy - 11.0f * sc, px + 22.0f * sc, cy + 11.0f * sc });
+            px += 29.0f * sc;
         }
-        px += 14.0f;
+        px += 14.0f * sc;
         for (int i = 0; i < 3; ++i) {
-            strokeRects_.push_back(D2D1_RECT_F{ px, cy - 11.0f, px + 28.0f, cy + 11.0f });
-            px += 32.0f;
+            strokeRects_.push_back(D2D1_RECT_F{ px, cy - 12.0f * sc, px + 30.0f * sc, cy + 12.0f * sc });
+            px += 34.0f * sc;
         }
     }
 }
 
 void ScreenshotOverlay::DrawMagnifier(ID2D1RenderTarget* rt, int mx, int my) {
     if (fullImg_.empty() || !smallFont_) return;
+    const float sc = uiScale_;
     const int grid = 11; // 11x11 pixels
-    const float cell = 10.0f;
+    const float cell = 11.0f * sc;
     const float boxW = grid * cell;
     const float boxH = grid * cell;
-    const float panelH = boxH + 46.0f;
+    const float panelH = boxH + 54.0f * sc;
+    const float pad = 22.0f * sc;
 
-    float px = static_cast<float>(mx + 22);
-    float py = static_cast<float>(my + 22);
-    if (px + boxW + 12 > virtualBounds_.w) px = static_cast<float>(mx - boxW - 22);
-    if (py + panelH + 12 > virtualBounds_.h) py = static_cast<float>(my - panelH - 22);
+    float px = static_cast<float>(mx) + pad;
+    float py = static_cast<float>(my) + pad;
+    if (px + boxW + 12.0f * sc > virtualBounds_.w) px = static_cast<float>(mx) - boxW - pad;
+    if (py + panelH + 12.0f * sc > virtualBounds_.h) py = static_cast<float>(my) - panelH - pad;
 
     ComPtr<ID2D1SolidColorBrush> br;
     rt->CreateSolidColorBrush(D2D1_COLOR_F{ 0.07f, 0.09f, 0.14f, 0.94f }, br.ReleaseAndGetAddressOf());
-    D2D1_RECT_F panel{ px - 2, py - 2, px + boxW + 2, py + panelH + 2 };
-    rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ panel, 8.0f, 8.0f }, br.Get());
+    D2D1_RECT_F panel{ px - 2.0f * sc, py - 2.0f * sc, px + boxW + 2.0f * sc, py + panelH + 2.0f * sc };
+    rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ panel, 8.0f * sc, 8.0f * sc }, br.Get());
 
     auto oldAA = rt->GetAntialiasMode();
     rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -291,7 +298,7 @@ void ScreenshotOverlay::DrawMagnifier(ID2D1RenderTarget* rt, int mx, int my) {
     }
     // Crosshair on center pixel
     br->SetColor(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 0.95f });
-    rt->DrawRectangle(D2D1_RECT_F{ px + half * cell, py + half * cell, px + (half + 1) * cell, py + (half + 1) * cell }, br.Get(), 1.5f);
+    rt->DrawRectangle(D2D1_RECT_F{ px + half * cell, py + half * cell, px + (half + 1) * cell, py + (half + 1) * cell }, br.Get(), 1.5f * sc);
     rt->SetAntialiasMode(oldAA);
 
     // Info text
@@ -299,15 +306,16 @@ void ScreenshotOverlay::DrawMagnifier(ID2D1RenderTarget* rt, int mx, int my) {
     int cy = std::clamp(my, 0, fullImg_.height - 1);
     const uint8_t* center = fullImg_.pixels.data() + static_cast<size_t>(cy) * fullImg_.stride() + static_cast<size_t>(cx) * 4;
     wchar_t info[96];
-    swprintf_s(info, L"(%d, %d)  #%02X%02X%02X\n按 C 复制色值 · 拖拽选区",
+    swprintf_s(info, L"(%d, %d)  #%02X%02X%02X\n按 C 复制色值 · Esc 退出",
                mx + virtualBounds_.x, my + virtualBounds_.y, center[2], center[1], center[0]);
     br->SetColor(D2D1_COLOR_F{ 0.92f, 0.95f, 0.98f, 1.0f });
-    D2D1_RECT_F textR{ px + 4, py + boxH + 4, px + boxW - 2, py + panelH };
+    D2D1_RECT_F textR{ px + 6.0f * sc, py + boxH + 6.0f * sc, px + boxW - 2.0f * sc, py + panelH };
     rt->DrawText(info, static_cast<UINT32>(wcslen(info)), smallFont_.Get(), textR, br.Get());
 }
 
 void ScreenshotOverlay::DrawSelectionHandlesAndBadge(ID2D1RenderTarget* rt) {
     if (selRect_.empty()) return;
+    const float sc = uiScale_;
     ComPtr<ID2D1SolidColorBrush> br;
     rt->CreateSolidColorBrush(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 1.0f }, br.ReleaseAndGetAddressOf());
 
@@ -315,7 +323,7 @@ void ScreenshotOverlay::DrawSelectionHandlesAndBadge(ID2D1RenderTarget* rt) {
         static_cast<float>(selRect_.x), static_cast<float>(selRect_.y),
         static_cast<float>(selRect_.right()), static_cast<float>(selRect_.bottom())
     };
-    rt->DrawRectangle(sr, br.Get(), 2.0f);
+    rt->DrawRectangle(sr, br.Get(), 2.0f * sc);
 
     // 8 resize handles
     float mx = (sr.left + sr.right) * 0.5f;
@@ -325,38 +333,40 @@ void ScreenshotOverlay::DrawSelectionHandlesAndBadge(ID2D1RenderTarget* rt) {
         { sr.right, my }, { sr.right, sr.bottom }, { mx, sr.bottom },
         { sr.left, sr.bottom }, { sr.left, my }
     };
+    float hr = 5.0f * sc;
     for (const auto& p : pts) {
         br->SetColor(D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 1.0f });
-        rt->FillEllipse(D2D1_ELLIPSE{ p, 4.5f, 4.5f }, br.Get());
+        rt->FillEllipse(D2D1_ELLIPSE{ p, hr, hr }, br.Get());
         br->SetColor(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 1.0f });
-        rt->DrawEllipse(D2D1_ELLIPSE{ p, 4.5f, 4.5f }, br.Get(), 1.8f);
+        rt->DrawEllipse(D2D1_ELLIPSE{ p, hr, hr }, br.Get(), 1.8f * sc);
     }
 
     // Size badge
     if (smallFont_) {
         wchar_t badge[64];
         swprintf_s(badge, L"%d × %d", selRect_.w, selRect_.h);
-        float bw = 88.0f, bh = 24.0f;
+        float bw = 104.0f * sc, bh = 28.0f * sc;
         float bx = sr.left;
-        float by = sr.top - bh - 6.0f;
-        if (by < 4.0f) by = sr.top + 6.0f;
+        float by = sr.top - bh - 6.0f * sc;
+        if (by < 4.0f) by = sr.top + 6.0f * sc;
         D2D1_RECT_F badgeR{ bx, by, bx + bw, by + bh };
         br->SetColor(D2D1_COLOR_F{ 0.06f, 0.09f, 0.14f, 0.88f });
-        rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ badgeR, 5.0f, 5.0f }, br.Get());
+        rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ badgeR, 6.0f * sc, 6.0f * sc }, br.Get());
         br->SetColor(D2D1_COLOR_F{ 0.95f, 0.97f, 1.0f, 1.0f });
-        D2D1_RECT_F tr{ bx + 8.0f, by + 4.0f, bx + bw - 4.0f, by + bh };
+        D2D1_RECT_F tr{ bx + 8.0f * sc, by + 5.0f * sc, bx + bw - 4.0f * sc, by + bh };
         rt->DrawText(badge, static_cast<UINT32>(wcslen(badge)), smallFont_.Get(), tr, br.Get());
     }
 }
 
 void ScreenshotOverlay::DrawToolbar(ID2D1RenderTarget* rt) {
     if (toolbarBtns_.empty() || !uiFont_) return;
+    const float sc = uiScale_;
     ComPtr<ID2D1SolidColorBrush> br;
     rt->CreateSolidColorBrush(D2D1_COLOR_F{ 0.09f, 0.12f, 0.18f, 0.94f }, br.ReleaseAndGetAddressOf());
 
-    rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ toolbarRect_, 9.0f, 9.0f }, br.Get());
+    rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ toolbarRect_, 10.0f * sc, 10.0f * sc }, br.Get());
     br->SetColor(D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 0.14f });
-    rt->DrawRoundedRectangle(D2D1_ROUNDED_RECT{ toolbarRect_, 9.0f, 9.0f }, br.Get(), 1.0f);
+    rt->DrawRoundedRectangle(D2D1_ROUNDED_RECT{ toolbarRect_, 10.0f * sc, 10.0f * sc }, br.Get(), 1.0f * sc);
 
     for (const auto& btn : toolbarBtns_) {
         bool active = (btn.id == ActionId::ToolRect && activeTool_ == ToolType::Rect) ||
@@ -370,13 +380,13 @@ void ScreenshotOverlay::DrawToolbar(ID2D1RenderTarget* rt) {
 
         if (isCopy) {
             br->SetColor(hovered ? D2D1_COLOR_F{ 0.14f, 0.68f, 0.96f, 1.0f } : D2D1_COLOR_F{ 0.07f, 0.57f, 0.85f, 1.0f });
-            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 6.0f, 6.0f }, br.Get());
+            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 7.0f * sc, 7.0f * sc }, br.Get());
         } else if (active) {
             br->SetColor(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 0.28f });
-            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 6.0f, 6.0f }, br.Get());
+            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 7.0f * sc, 7.0f * sc }, br.Get());
         } else if (hovered) {
             br->SetColor(D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 0.12f });
-            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 6.0f, 6.0f }, br.Get());
+            rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ btn.rect, 7.0f * sc, 7.0f * sc }, br.Get());
         }
 
         br->SetColor(isCopy ? D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 1.0f }
@@ -388,18 +398,18 @@ void ScreenshotOverlay::DrawToolbar(ID2D1RenderTarget* rt) {
     // Secondary style bar (color + stroke)
     if (activeTool_ != ToolType::None && !swatchRects_.empty()) {
         br->SetColor(D2D1_COLOR_F{ 0.09f, 0.12f, 0.18f, 0.94f });
-        rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ subBarRect_, 8.0f, 8.0f }, br.Get());
+        rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ subBarRect_, 9.0f * sc, 9.0f * sc }, br.Get());
         br->SetColor(D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 0.14f });
-        rt->DrawRoundedRectangle(D2D1_ROUNDED_RECT{ subBarRect_, 8.0f, 8.0f }, br.Get(), 1.0f);
+        rt->DrawRoundedRectangle(D2D1_ROUNDED_RECT{ subBarRect_, 9.0f * sc, 9.0f * sc }, br.Get(), 1.0f * sc);
 
         for (size_t i = 0; i < swatchRects_.size(); ++i) {
             const auto& r = swatchRects_[i];
             D2D1_POINT_2F c{ (r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f };
             br->SetColor(kPaletteColors[i]);
-            rt->FillEllipse(D2D1_ELLIPSE{ c, 7.5f, 7.5f }, br.Get());
+            rt->FillEllipse(D2D1_ELLIPSE{ c, 8.0f * sc, 8.0f * sc }, br.Get());
             if (static_cast<int>(i) == colorIndex_) {
                 br->SetColor(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 1.0f });
-                rt->DrawEllipse(D2D1_ELLIPSE{ c, 10.0f, 10.0f }, br.Get(), 2.0f);
+                rt->DrawEllipse(D2D1_ELLIPSE{ c, 10.5f * sc, 10.5f * sc }, br.Get(), 2.0f * sc);
             }
         }
 
@@ -408,10 +418,10 @@ void ScreenshotOverlay::DrawToolbar(ID2D1RenderTarget* rt) {
             bool sel = (static_cast<int>(i) == strokeIndex_);
             if (sel) {
                 br->SetColor(D2D1_COLOR_F{ 0.22f, 0.74f, 0.97f, 0.28f });
-                rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ r, 5.0f, 5.0f }, br.Get());
+                rt->FillRoundedRectangle(D2D1_ROUNDED_RECT{ r, 5.0f * sc, 5.0f * sc }, br.Get());
             }
             D2D1_POINT_2F c{ (r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f };
-            float rad = 2.0f + static_cast<float>(i) * 2.0f;
+            float rad = (2.2f + static_cast<float>(i) * 2.0f) * sc;
             br->SetColor(D2D1_COLOR_F{ 0.95f, 0.97f, 1.0f, 1.0f });
             rt->FillEllipse(D2D1_ELLIPSE{ c, rad, rad }, br.Get());
         }
@@ -480,10 +490,32 @@ int ScreenshotOverlay::HitTestResizeHandle(int x, int y) const {
     int l = selRect_.x, t = selRect_.y, r = selRect_.right(), b = selRect_.bottom();
     int mx = (l + r) / 2, my = (t + b) / 2;
     POINT pts[8] = { {l,t}, {mx,t}, {r,t}, {r,my}, {r,b}, {mx,b}, {l,b}, {l,my} };
+    int tol = std::max(10, static_cast<int>(10.0f * uiScale_));
     for (int i = 0; i < 8; ++i) {
-        if (std::abs(x - pts[i].x) <= 8 && std::abs(y - pts[i].y) <= 8) return i;
+        if (std::abs(x - pts[i].x) <= tol && std::abs(y - pts[i].y) <= tol) return i;
     }
     return -1;
+}
+
+void ScreenshotOverlay::UpdateCursor(int x, int y) {
+    LPCWSTR cursorId = IDC_CROSS;
+    if (mode_ == Mode::Selected) {
+        if (HitTestToolbar(x, y) != ActionId::None ||
+            (activeTool_ != ToolType::None && (HitTestColorSwatch(x, y) >= 0 || HitTestStrokeWidth(x, y) >= 0))) {
+            cursorId = IDC_HAND;
+        } else {
+            int h = HitTestResizeHandle(x, y);
+            if (h == 0 || h == 4) cursorId = IDC_SIZENWSE;
+            else if (h == 2 || h == 6) cursorId = IDC_SIZENESW;
+            else if (h == 1 || h == 5) cursorId = IDC_SIZENS;
+            else if (h == 3 || h == 7) cursorId = IDC_SIZEWE;
+            else if (selRect_.contains(x, y)) {
+                cursorId = (activeTool_ == ToolType::None) ? IDC_SIZEALL
+                         : (activeTool_ == ToolType::Text) ? IDC_IBEAM : IDC_CROSS;
+            }
+        }
+    }
+    SetCursor(LoadCursorW(nullptr, cursorId));
 }
 
 ScreenshotOverlay::ActionId ScreenshotOverlay::HitTestToolbar(int x, int y) const {
@@ -507,14 +539,32 @@ int ScreenshotOverlay::HitTestStrokeWidth(int x, int y) const {
     return -1;
 }
 
+LRESULT CALLBACK ScreenshotOverlay::TextEditSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                                          UINT_PTR /*uIdSubclass*/, DWORD_PTR dwRefData) {
+    auto* self = reinterpret_cast<ScreenshotOverlay*>(dwRefData);
+    if (msg == WM_KEYDOWN) {
+        if (wp == VK_ESCAPE) {
+            self->CommitTextEditor(false);
+            if (self->hwnd_) InvalidateRect(self->hwnd_, nullptr, FALSE);
+            return 0;
+        }
+        if (wp == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            self->CommitTextEditor(true);
+            if (self->hwnd_) InvalidateRect(self->hwnd_, nullptr, FALSE);
+            return 0;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 void ScreenshotOverlay::StartTextEditor(int imgX, int imgY) {
     CommitTextEditor(true);
     mode_ = Mode::EditingText;
     textOrigin_ = { imgX, imgY };
 
-    int maxW = std::max(80, selRect_.right() - imgX - 4);
-    int w = std::min(320, maxW);
-    int h = 42;
+    int maxW = std::max(ScalePx(100, uiScale_), selRect_.right() - imgX - 4);
+    int w = std::min(ScalePx(340, uiScale_), maxW);
+    int h = ScalePx(48, uiScale_);
     textEdit_ = CreateWindowExW(
         0, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
@@ -522,13 +572,17 @@ void ScreenshotOverlay::StartTextEditor(int imgX, int imgY) {
         hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEditCtrlId)),
         GetModuleHandleW(nullptr), nullptr
     );
-    if (!textFont_) {
-        textFont_ = CreateFontW(20, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+    if (textFont_) {
+        DeleteObject(textFont_);
+        textFont_ = nullptr;
     }
+    int fontPx = ScalePx(18 + strokeIndex_ * 4, uiScale_);
+    textFont_ = CreateFontW(fontPx, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
     if (textEdit_) {
         SendMessageW(textEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(textFont_), TRUE);
+        SetWindowSubclass(textEdit_, ScreenshotOverlay::TextEditSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
         SetFocus(textEdit_);
     }
 }
@@ -645,6 +699,10 @@ void ScreenshotOverlay::CloseOverlay(const ScreenshotResult& result) {
     }
     DiscardRenderResources();
     if (hwnd_) {
+        if (escHotkeyRegistered_) {
+            UnregisterHotKey(hwnd_, kEscHotkeyId);
+            escHotkeyRegistered_ = false;
+        }
         HWND w = hwnd_;
         hwnd_ = nullptr;
         DestroyWindow(w);
@@ -679,6 +737,23 @@ LRESULT ScreenshotOverlay::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_ERASEBKGND:
             return 1;
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT) {
+                UpdateCursor(cursorPt_.x, cursorPt_.y);
+                return TRUE;
+            }
+            break;
+        case WM_HOTKEY:
+            if (wp == kEscHotkeyId) {
+                if (mode_ == Mode::EditingText) {
+                    CommitTextEditor(false);
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                } else {
+                    Cancel();
+                }
+                return 0;
+            }
+            break;
         case WM_MOUSEMOVE: {
             int x = static_cast<short>(LOWORD(lp));
             int y = static_cast<short>(HIWORD(lp));
@@ -902,6 +977,10 @@ LRESULT ScreenshotOverlay::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_DESTROY:
+            if (escHotkeyRegistered_) {
+                UnregisterHotKey(hwnd_, kEscHotkeyId);
+                escHotkeyRegistered_ = false;
+            }
             DiscardRenderResources();
             return 0;
     }

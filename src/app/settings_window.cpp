@@ -28,6 +28,7 @@ constexpr int ID_EDIT_DIR    = 6011;
 constexpr int ID_BTN_BROWSE  = 6012;
 constexpr int ID_BTN_SAVE    = 6013;
 constexpr int ID_BTN_CANCEL  = 6014;
+constexpr int ID_BTN_RESET   = 6015;
 
 const int kFpsOptions[] = { 10, 15, 20, 24, 30 };
 const int kScaleOptions[] = { 100, 75, 50 };
@@ -107,7 +108,7 @@ void SettingsWindow::Show(HWND ownerHwnd, const AppConfig& cfg, SaveCallback onS
 
     BuildControls();
     ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
+    ForceForegroundWindow(hwnd_);
 }
 
 void SettingsWindow::Close() {
@@ -229,6 +230,11 @@ void SettingsWindow::BuildControls() {
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_BROWSE)), hInst, nullptr);
     SendMessageW(btnBrowse_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
+    btnReset_ = CreateWindowW(L"BUTTON", L"恢复默认", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                              S(28), S(416), S(92), S(30), hwnd_,
+                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_RESET)), hInst, nullptr);
+    SendMessageW(btnReset_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+
     btnSave_ = CreateWindowW(L"BUTTON", L"保存并生效", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                              S(230), S(416), S(110), S(30), hwnd_,
                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BTN_SAVE)), hInst, nullptr);
@@ -311,6 +317,32 @@ void SettingsWindow::BrowseSaveDir() {
     }
 }
 
+void SettingsWindow::ResetDefaults() {
+    AppConfig def;
+    def.saveDir = GetDefaultSaveDir();
+    editingCfg_.hkScreenshot = def.hkScreenshot;
+    editingCfg_.hkRecordGif = def.hkRecordGif;
+    editingCfg_.hkFullscreen = def.hkFullscreen;
+    editingCfg_.gifFps = def.gifFps;
+    editingCfg_.gifQuality = def.gifQuality;
+    editingCfg_.gifScalePercent = def.gifScalePercent;
+    editingCfg_.gifMaxDurationSec = def.gifMaxDurationSec;
+    editingCfg_.captureCursor = def.captureCursor;
+    editingCfg_.autoSaveCopy = def.autoSaveCopy;
+    editingCfg_.saveDir = def.saveDir;
+
+    SetWindowTextW(hkEditShot_, HotkeyToString(editingCfg_.hkScreenshot).c_str());
+    SetWindowTextW(hkEditRec_, HotkeyToString(editingCfg_.hkRecordGif).c_str());
+    SetWindowTextW(hkEditFull_, HotkeyToString(editingCfg_.hkFullscreen).c_str());
+    SendMessageW(cbFps_, CB_SETCURSEL, 1, 0);
+    SendMessageW(cbQuality_, CB_SETCURSEL, 1, 0);
+    SendMessageW(cbScale_, CB_SETCURSEL, 0, 0);
+    SetWindowTextW(editMaxDur_, std::to_wstring(editingCfg_.gifMaxDurationSec).c_str());
+    SendMessageW(chkCursor_, BM_SETCHECK, BST_CHECKED, 0);
+    SendMessageW(chkAutoSave_, BM_SETCHECK, BST_UNCHECKED, 0);
+    SetWindowTextW(editSaveDir_, editingCfg_.saveDir.c_str());
+}
+
 void SettingsWindow::ApplyAndSave() {
     int fpsIdx = static_cast<int>(SendMessageW(cbFps_, CB_GETCURSEL, 0, 0));
     if (fpsIdx >= 0 && fpsIdx < 5) editingCfg_.gifFps = kFpsOptions[fpsIdx];
@@ -356,8 +388,15 @@ LRESULT SettingsWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND:
             switch (LOWORD(wp)) {
                 case ID_BTN_BROWSE: BrowseSaveDir(); return 0;
+                case ID_BTN_RESET:  ResetDefaults(); return 0;
                 case ID_BTN_SAVE:   ApplyAndSave(); return 0;
                 case ID_BTN_CANCEL: Close(); return 0;
+            }
+            break;
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) {
+                Close();
+                return 0;
             }
             break;
         case WM_CLOSE:

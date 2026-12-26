@@ -40,11 +40,11 @@ void ToastWindow::Show(const std::wstring& title, const std::wstring& subtitle, 
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
 
-    float scale = GetWindowDpiScale(nullptr);
-    int w = ScalePx(320, scale);
-    int h = ScalePx(clickPath_.empty() ? 66 : 74, scale);
-    int x = work.right - w - ScalePx(16, scale);
-    int y = work.bottom - h - ScalePx(16, scale);
+    scale_ = GetWindowDpiScale(nullptr);
+    int w = ScalePx(340, scale_);
+    int h = ScalePx(clickPath_.empty() ? 68 : 76, scale_);
+    int x = work.right - w - ScalePx(16, scale_);
+    int y = work.bottom - h - ScalePx(16, scale_);
 
     hwnd_ = CreateWindowExW(
         WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
@@ -54,14 +54,14 @@ void ToastWindow::Show(const std::wstring& title, const std::wstring& subtitle, 
     );
     if (!hwnd_) return;
 
-    HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, ScalePx(14, scale), ScalePx(14, scale));
+    HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, ScalePx(14, scale_), ScalePx(14, scale_));
     SetWindowRgn(hwnd_, rgn, TRUE);
     SetLayeredWindowAttributes(hwnd_, 0, alpha_, LWA_ALPHA);
 
-    titleFont_ = CreateFontW(ScalePx(15, scale), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+    titleFont_ = CreateFontW(ScalePx(15, scale_), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-    subFont_ = CreateFontW(ScalePx(13, scale), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    subFont_ = CreateFontW(ScalePx(13, scale_), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
 
@@ -105,7 +105,7 @@ LRESULT ToastWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             DeleteObject(bg);
 
             // Left accent stripe
-            RECT stripe{ 0, 0, 5, rc.bottom };
+            RECT stripe{ 0, 0, ScalePx(5, scale_), rc.bottom };
             HBRUSH acc = CreateSolidBrush(RGB(56, 189, 248));
             FillRect(hdc, &stripe, acc);
             DeleteObject(acc);
@@ -113,12 +113,12 @@ LRESULT ToastWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             SetBkMode(hdc, TRANSPARENT);
             if (titleFont_) SelectObject(hdc, titleFont_);
             SetTextColor(hdc, RGB(248, 250, 252));
-            RECT rTitle{ 18, 12, rc.right - 12, 34 };
+            RECT rTitle{ ScalePx(18, scale_), ScalePx(12, scale_), rc.right - ScalePx(12, scale_), ScalePx(36, scale_) };
             DrawTextW(hdc, title_.c_str(), -1, &rTitle, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             if (subFont_) SelectObject(hdc, subFont_);
             SetTextColor(hdc, RGB(148, 163, 184));
-            RECT rSub{ 18, 36, rc.right - 12, rc.bottom - 8 };
+            RECT rSub{ ScalePx(18, scale_), ScalePx(38, scale_), rc.right - ScalePx(12, scale_), rc.bottom - ScalePx(8, scale_) };
             std::wstring sub = clickPath_.empty() ? subtitle_ : (subtitle_ + L"  (点击查看)");
             DrawTextW(hdc, sub.c_str(), -1, &rSub, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 

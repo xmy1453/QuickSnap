@@ -184,7 +184,8 @@ void ResizeBGRA(const ImageBGRA& src, int dstW, int dstH, ImageBGRA& dst) {
 }
 
 GifEncoder::GifEncoder() {
-    lut_.assign(32768, -1);
+    globalLut_.assign(32768, -1);
+    localLut_.assign(32768, -1);
     lzwKeys_.assign(kLzwHashSize, -1);
     lzwCodes_.assign(kLzwHashSize, 0);
 }
@@ -228,35 +229,44 @@ bool GifEncoder::Begin(const std::wstring& outputPath, int width, int height, in
     height_ = height;
     quality_ = std::clamp(quality, 0, 2);
     active_ = true;
+    headerWritten_ = false;
     hasPending_ = false;
     hasWrittenFirst_ = false;
-    paletteDirty_ = true;
     pendingDelayMs_ = 0;
     frameCount_ = 0;
     rawFrames_ = 0;
     totalDurationMs_ = 0;
+    return true;
+}
 
-    // GIF89a Header
+void GifEncoder::WriteGifHeaderWithGct() {
+    if (headerWritten_) return;
     WriteBytes("GIF89a", 6);
-    // Logical Screen Descriptor (no GCT; each frame uses local color table when needed, or frame 0 sets it)
     WriteU16(static_cast<uint16_t>(width_));
     WriteU16(static_cast<uint16_t>(height_));
-    uint8_t packed = 0x70; // color res = 7 (8 bits/channel), no GCT
+    uint8_t packed = 0xF7; // GCT flag=1, color res=7 (8 bits), sort=0, size=7 (256 colors)
     WriteBytes(&packed, 1);
     uint8_t bgAndAspect[2] = { 0, 0 };
     WriteBytes(bgAndAspect, 2);
 
-    // NETSCAPE2.0 Application Extension (infinite loop)
+    uint8_t ct[256 * 3];
+    for (int i = 0; i < 256; ++i) {
+        ct[i * 3 + 0] = globalPalette_[i].r;
+        ct[i * 3 + 1] = globalPalette_[i].g;
+        ct[i * 3 + 2] = globalPalette_[i].b;
+    }
+    WriteBytes(ct, sizeof(ct));
+
     const uint8_t netscape[] = {
         0x21, 0xFF, 0x0B,
         'N','E','T','S','C','A','P','E','2','.','0',
         0x03, 0x01, 0x00, 0x00, 0x00
     };
     WriteBytes(netscape, sizeof(netscape));
-    return true;
+    headerWritten_ = true;
 }
 
-void GifEncoder::BuildPalette(const ImageBGRA& frame, const RectI& region) {
+void GifEncoder::BuildPalette(const ImageBGRA& frame, const RectI& region, RGB outPalette[256], std::vector<int16_t>& outLut) {
     const int step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(region.w) * region.h / 16384.0)));
     std::vector<SampleRGB> samples;
     samples.reserve(static_cast<size_t>((region.w / step + 1) * (region.h / step + 1)));
@@ -271,9 +281,9 @@ void GifEncoder::BuildPalette(const ImageBGRA& frame, const RectI& region) {
 
     if (samples.empty()) {
         for (int i = 0; i < 256; ++i) {
-            palette_[i] = { static_cast<uint8_t>(i), static_cast<uint8_t>(i), static_cast<uint8_t>(i) };
+            outPalette[i] = { static_cast<uint8_t>(i), static_cast<uint8_t>(i), static_cast<uint8_t>(i) };
         }
-        RebuildLut();
+        std::fill(outLut.begin(), outLut.end(), static_cast<int16_t>(-1));
         return;
     }
 
@@ -284,7 +294,6 @@ void GifEncoder::BuildPalette(const ImageBGRA& frame, const RectI& region) {
     boxes.push_back(initial);
 
     while (static_cast<int>(boxes.size()) < kMaxPaletteColors) {
-        // Pick box with largest range (weighted slightly by count to avoid wasting slots on tiny boxes)
         size_t bestIdx = 0;
         double bestScore = -1.0;
         for (size_t i = 0; i < boxes.size(); ++i) {
@@ -331,35 +340,29 @@ void GifEncoder::BuildPalette(const ImageBGRA& frame, const RectI& region) {
             sb += samples[i].b;
         }
         uint64_t n = b.end - b.start;
-        palette_[idx++] = {
+        outPalette[idx++] = {
             static_cast<uint8_t>((sr + n / 2) / n),
             static_cast<uint8_t>((sg + n / 2) / n),
             static_cast<uint8_t>((sb + n / 2) / n)
         };
     }
     while (idx < 256) {
-        palette_[idx++] = { 0, 0, 0 };
+        outPalette[idx++] = { 0, 0, 0 };
     }
-    paletteDirty_ = false;
-    RebuildLut();
+    std::fill(outLut.begin(), outLut.end(), static_cast<int16_t>(-1));
 }
 
-void GifEncoder::RebuildLut() {
-    std::fill(lut_.begin(), lut_.end(), static_cast<int16_t>(-1));
-}
-
-int GifEncoder::NearestColorIndex(uint8_t r, uint8_t g, uint8_t b) const {
+int GifEncoder::NearestColorIndex(uint8_t r, uint8_t g, uint8_t b, const RGB palette[256], std::vector<int16_t>& lut) const {
     int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-    int16_t cached = lut_[key];
+    int16_t cached = lut[key];
     if (cached >= 0) return cached;
 
     int bestIdx = 0;
     int bestDist = std::numeric_limits<int>::max();
     for (int i = 0; i < kMaxPaletteColors; ++i) {
-        int dr = static_cast<int>(r) - palette_[i].r;
-        int dg = static_cast<int>(g) - palette_[i].g;
-        int db = static_cast<int>(b) - palette_[i].b;
-        // Weighted perceptual distance
+        int dr = static_cast<int>(r) - palette[i].r;
+        int dg = static_cast<int>(g) - palette[i].g;
+        int db = static_cast<int>(b) - palette[i].b;
         int dist = dr * dr * 3 + dg * dg * 4 + db * db * 2;
         if (dist < bestDist) {
             bestDist = dist;
@@ -367,11 +370,11 @@ int GifEncoder::NearestColorIndex(uint8_t r, uint8_t g, uint8_t b) const {
             if (dist == 0) break;
         }
     }
-    const_cast<GifEncoder*>(this)->lut_[key] = static_cast<int16_t>(bestIdx);
+    lut[key] = static_cast<int16_t>(bestIdx);
     return bestIdx;
 }
 
-double GifEncoder::MeasurePaletteError(const ImageBGRA& frame, const RectI& region) const {
+double GifEncoder::MeasurePaletteError(const ImageBGRA& frame, const RectI& region, const RGB palette[256], std::vector<int16_t>& lut) const {
     int step = std::max(2, static_cast<int>(std::sqrt(static_cast<double>(region.w) * region.h / 1024.0)));
     uint64_t totalErr = 0;
     uint64_t count = 0;
@@ -379,10 +382,10 @@ double GifEncoder::MeasurePaletteError(const ImageBGRA& frame, const RectI& regi
         const uint8_t* row = frame.pixels.data() + static_cast<size_t>(y) * frame.stride();
         for (int x = region.x; x < region.right(); x += step) {
             const uint8_t* px = row + static_cast<size_t>(x) * 4;
-            int idx = NearestColorIndex(px[2], px[1], px[0]);
-            int dr = std::abs(static_cast<int>(px[2]) - palette_[idx].r);
-            int dg = std::abs(static_cast<int>(px[1]) - palette_[idx].g);
-            int db = std::abs(static_cast<int>(px[0]) - palette_[idx].b);
+            int idx = NearestColorIndex(px[2], px[1], px[0], palette, lut);
+            int dr = std::abs(static_cast<int>(px[2]) - palette[idx].r);
+            int dg = std::abs(static_cast<int>(px[1]) - palette[idx].g);
+            int db = std::abs(static_cast<int>(px[0]) - palette[idx].b);
             totalErr += static_cast<uint64_t>(dr + dg + db);
             ++count;
         }
@@ -471,20 +474,22 @@ bool GifEncoder::FlushPendingFrame() {
 
     bool useTransparency = hasWrittenFirst_;
     bool writeLocalPalette = false;
+    const RGB* activePalette = globalPalette_;
+    std::vector<int16_t>* activeLut = &globalLut_;
 
-    if (!hasWrittenFirst_ || paletteDirty_) {
-        BuildPalette(pendingFrame_, dirty);
-        writeLocalPalette = true;
+    if (!headerWritten_) {
+        BuildPalette(pendingFrame_, dirty, globalPalette_, globalLut_);
+        WriteGifHeaderWithGct();
+        writeLocalPalette = false; // Frame 0 uses the Global Color Table
     } else {
         double threshold = (quality_ == 2) ? 8.0 : (quality_ == 1) ? 14.0 : 24.0;
-        if (MeasurePaletteError(pendingFrame_, dirty) > threshold) {
-            BuildPalette(pendingFrame_, dirty);
+        if (MeasurePaletteError(pendingFrame_, dirty, globalPalette_, globalLut_) > threshold) {
+            BuildPalette(pendingFrame_, dirty, localPalette_, localLut_);
             writeLocalPalette = true;
+            activePalette = localPalette_;
+            activeLut = &localLut_;
         }
     }
-
-    // Always include a local color table on every frame if we don't have a GCT.
-    writeLocalPalette = true;
 
     // Graphic Control Extension (delay in 1/100s units)
     uint16_t delayCs = static_cast<uint16_t>(std::clamp((pendingDelayMs_ + 5) / 10, 1, 65535));
@@ -512,9 +517,9 @@ bool GifEncoder::FlushPendingFrame() {
     if (writeLocalPalette) {
         uint8_t ct[256 * 3];
         for (int i = 0; i < 256; ++i) {
-            ct[i * 3 + 0] = palette_[i].r;
-            ct[i * 3 + 1] = palette_[i].g;
-            ct[i * 3 + 2] = palette_[i].b;
+            ct[i * 3 + 0] = localPalette_[i].r;
+            ct[i * 3 + 1] = localPalette_[i].g;
+            ct[i * 3 + 2] = localPalette_[i].b;
         }
         WriteBytes(ct, sizeof(ct));
     }
@@ -542,7 +547,8 @@ bool GifEncoder::FlushPendingFrame() {
                     b = std::clamp(b + bias, 0, 255);
                 }
                 indexedBuf_[outIdx++] = static_cast<uint8_t>(
-                    NearestColorIndex(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b))
+                    NearestColorIndex(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b),
+                                      activePalette, *activeLut)
                 );
             }
         }
@@ -637,6 +643,7 @@ bool GifRecorderSession::Start(const RectI& captureRect, const std::wstring& out
 
     stopRequested_.store(false);
     cancelRequested_.store(false);
+    autoStopped_.store(false);
     paused_.store(false);
     elapsedMs_.store(0);
     capturedFrames_.store(0);
@@ -666,8 +673,11 @@ void GifRecorderSession::CaptureLoop(RectI rect, AppConfig cfg, std::wstring /*o
     const int frameIntervalMs = std::max(16, 1000 / fps);
     const uint64_t maxDurMs = static_cast<uint64_t>(std::max(5, cfg.gifMaxDurationSec)) * 1000;
 
-    ImageBGRA lastCaptured;
+    ImageBGRA lastRawFrame;
+    ImageBGRA lastComposited;
     bool haveLast = false;
+    POINT lastCursorPt{ -99999, -99999 };
+    HCURSOR lastCursorHandle = nullptr;
     auto lastTick = std::chrono::steady_clock::now();
 
     while (!stopRequested_.load() && !cancelRequested_.load()) {
@@ -684,15 +694,35 @@ void GifRecorderSession::CaptureLoop(RectI rect, AppConfig cfg, std::wstring /*o
 
         bool changed = false;
         ImageBGRA frame;
-        if (capturer.CaptureFrame(frame, cfg.captureCursor, changed, static_cast<UINT>(std::min(frameIntervalMs, 35)))) {
+        if (capturer.CaptureFrame(frame, false, changed, static_cast<UINT>(std::min(frameIntervalMs, 35)))) {
             if (changed && !frame.empty()) {
-                lastCaptured = frame;
+                lastRawFrame = std::move(frame);
                 haveLast = true;
             }
             if (haveLast) {
+                bool cursorChanged = false;
+                if (cfg.captureCursor) {
+                    CURSORINFO ci{};
+                    ci.cbSize = sizeof(ci);
+                    if (GetCursorInfo(&ci)) {
+                        if (ci.ptScreenPos.x != lastCursorPt.x ||
+                            ci.ptScreenPos.y != lastCursorPt.y ||
+                            ci.hCursor != lastCursorHandle) {
+                            lastCursorPt = ci.ptScreenPos;
+                            lastCursorHandle = ci.hCursor;
+                            cursorChanged = true;
+                        }
+                    }
+                }
+                if (changed || cursorChanged || lastComposited.empty()) {
+                    lastComposited = lastRawFrame;
+                    if (cfg.captureCursor) {
+                        DrawCursorOntoBGRA(lastComposited, rect.x, rect.y);
+                    }
+                }
                 std::lock_guard<std::mutex> lock(queueMutex_);
                 if (queue_.size() < 24) {
-                    queue_.push_back({ lastCaptured, std::clamp(dtMs, 10, 1000) });
+                    queue_.push_back({ lastComposited, std::clamp(dtMs, 10, 1000) });
                     capturedFrames_.fetch_add(1);
                 } else {
                     // Queue full: merge duration into the tail frame to avoid losing timing.
@@ -704,6 +734,7 @@ void GifRecorderSession::CaptureLoop(RectI rect, AppConfig cfg, std::wstring /*o
 
         uint64_t elapsed = elapsedMs_.fetch_add(static_cast<uint64_t>(dtMs)) + dtMs;
         if (elapsed >= maxDurMs) {
+            autoStopped_.store(true);
             stopRequested_.store(true);
             break;
         }

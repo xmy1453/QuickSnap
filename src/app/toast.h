@@ -25,6 +25,7 @@ private:
     std::wstring subtitle_;
     std::wstring clickPath_;
     BYTE alpha_ = 240;
+    float scale_ = 1.0f;
     bool fading_ = false;
 };
 

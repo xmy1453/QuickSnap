@@ -45,8 +45,12 @@ TrayApp::~TrayApp() {
 
 int TrayApp::Run(HINSTANCE hInst, bool /*minimizedStart*/) {
     hInst_ = hInst;
+    notifyRunningMsg_ = RegisterWindowMessageW(L"QuickSnap_NotifyRunning");
     singleInstanceMutex_ = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (notifyRunningMsg_ != 0) {
+            PostMessageW(HWND_BROADCAST, notifyRunningMsg_, 0, 0);
+        }
         if (singleInstanceMutex_) CloseHandle(singleInstanceMutex_);
         singleInstanceMutex_ = nullptr;
         return 0;
@@ -119,10 +123,12 @@ void TrayApp::ApplyHotkeys(bool showWarning) {
     std::vector<std::wstring> failed;
     bool ok = hotkeys_.Apply(hwnd_, cfg_, failed);
     if (!ok && showWarning) {
-        std::wstring msg = L"以下全局快捷键可能被其他软件占用：\n\n";
-        for (const auto& f : failed) msg += L"• " + f + L"\n";
-        msg += L"\n请在「设置」中更换为其他组合键。";
-        toast_.Show(L"快捷键冲突提醒", failed.front() + L" 注册失败");
+        std::wstring list;
+        for (size_t i = 0; i < failed.size(); ++i) {
+            if (i > 0) list += L"、";
+            list += failed[i];
+        }
+        toast_.Show(L"快捷键冲突提醒", list + L" 注册失败");
     }
     UpdateTrayTooltip();
 }
@@ -281,6 +287,12 @@ LRESULT CALLBACK TrayApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT TrayApp::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     if (taskbarCreatedMsg_ != 0 && msg == taskbarCreatedMsg_) {
         AddTrayIcon();
+        return 0;
+    }
+    if (notifyRunningMsg_ != 0 && msg == notifyRunningMsg_) {
+        std::wstring sub = L"截屏 " + HotkeyToString(cfg_.hkScreenshot)
+                         + L" / 录屏 " + HotkeyToString(cfg_.hkRecordGif);
+        toast_.Show(L"QuickSnap 已在托盘运行", sub);
         return 0;
     }
 

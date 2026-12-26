@@ -83,6 +83,9 @@ private:
 
     bool recording_ = false;
     bool encoding_ = false;
+    float uiScale_ = 1.0f;
+    float barScale_ = 1.0f;
+    bool escHotkeyRegistered_ = false;
     RectI recordScreenRect_{};
     std::wstring currentOutputPath_;
     GifRecorderSession session_;

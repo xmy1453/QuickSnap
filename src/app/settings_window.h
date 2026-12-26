@@ -23,6 +23,7 @@ private:
 
     LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
     void BuildControls();
+    void ResetDefaults();
     void ApplyAndSave();
     void BrowseSaveDir();
 
@@ -45,6 +46,7 @@ private:
     HWND chkAutoSave_ = nullptr;
     HWND editSaveDir_ = nullptr;
     HWND btnBrowse_ = nullptr;
+    HWND btnReset_ = nullptr;
     HWND btnSave_ = nullptr;
     HWND btnCancel_ = nullptr;
 };

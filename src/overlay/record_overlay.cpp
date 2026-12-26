@@ -18,6 +18,7 @@ constexpr const wchar_t* kBarClass    = L"QuickSnap_RecordBar";
 constexpr int kBtnPauseId  = 3001;
 constexpr int kBtnStopId   = 3002;
 constexpr int kBtnCancelId = 3003;
+constexpr int kPickerEscHotkeyId = 9002;
 constexpr UINT_PTR kTimerRefreshId = 4001;
 constexpr COLORREF kKeyColor = RGB(255, 0, 255);
 
@@ -91,6 +92,7 @@ bool RecordOverlay::StartRegionSelect(HWND appHwnd, const AppConfig& cfg, Callba
 
     POINT pt{};
     GetCursorPos(&pt);
+    uiScale_ = GetMonitorDpiScaleAtPoint(pt);
     hoverRect_ = HitTestSnapRect(snapRects_, pt.x - virtualBounds_.x, pt.y - virtualBounds_.y,
                                  { 0, 0, virtualBounds_.w, virtualBounds_.h });
 
@@ -106,8 +108,8 @@ bool RecordOverlay::StartRegionSelect(HWND appHwnd, const AppConfig& cfg, Callba
 
     CreatePickerResources();
     ShowWindow(pickerHwnd_, SW_SHOW);
-    SetForegroundWindow(pickerHwnd_);
-    SetFocus(pickerHwnd_);
+    ForceForegroundWindow(pickerHwnd_);
+    escHotkeyRegistered_ = (RegisterHotKey(pickerHwnd_, kPickerEscHotkeyId, 0, VK_ESCAPE) != FALSE);
     InvalidateRect(pickerHwnd_, nullptr, FALSE);
     return true;
 }
@@ -147,7 +149,7 @@ bool RecordOverlay::CreatePickerResources() {
         dwriteFactory_->CreateTextFormat(
             L"Microsoft YaHei UI", nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            13.0f, L"zh-CN", uiFont_.ReleaseAndGetAddressOf()
+            14.5f * uiScale_, L"zh-CN", uiFont_.ReleaseAndGetAddressOf()
         );
         if (uiFont_) {
             uiFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -196,13 +198,14 @@ void RecordOverlay::RenderPicker() {
         rt_->DrawRectangle(D2D1_RECT_F{ l, t, r, b }, br.Get(), 3.0f);
 
         if (uiFont_) {
+            const float sc = uiScale_;
             wchar_t badge[64];
             swprintf_s(badge, L"录制区域  %d × %d", active.w, active.h);
-            float bw = 152.0f, bh = 28.0f;
-            float by = (t - bh - 8.0f >= 4.0f) ? (t - bh - 8.0f) : (t + 8.0f);
+            float bw = 176.0f * sc, bh = 32.0f * sc;
+            float by = (t - bh - 8.0f * sc >= 4.0f) ? (t - bh - 8.0f * sc) : (t + 8.0f * sc);
             D2D1_RECT_F brR{ l, by, l + bw, by + bh };
             br->SetColor(D2D1_COLOR_F{ 0.08f, 0.11f, 0.17f, 0.90f });
-            rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ brR, 6.0f, 6.0f }, br.Get());
+            rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ brR, 7.0f * sc, 7.0f * sc }, br.Get());
             br->SetColor(D2D1_COLOR_F{ 0.98f, 0.98f, 1.0f, 1.0f });
             rt_->DrawText(badge, static_cast<UINT32>(wcslen(badge)), uiFont_.Get(), brR, br.Get());
         }
@@ -215,26 +218,27 @@ void RecordOverlay::RenderPicker() {
     cancelBtnRect_ = {};
 
     if (!selRect_.empty() && uiFont_) {
-        float barW = 290.0f, barH = 40.0f;
-        float bx = std::clamp(static_cast<float>(selRect_.right()) - barW, 8.0f, std::max(8.0f, W - barW - 8.0f));
-        float by = static_cast<float>(selRect_.bottom()) + 10.0f;
-        if (by + barH > H - 8.0f) by = std::max(8.0f, static_cast<float>(selRect_.y) - barH - 10.0f);
+        const float sc = uiScale_;
+        float barW = 320.0f * sc, barH = 44.0f * sc;
+        float bx = std::clamp(static_cast<float>(selRect_.right()) - barW, 8.0f * sc, std::max(8.0f * sc, W - barW - 8.0f * sc));
+        float by = static_cast<float>(selRect_.bottom()) + 10.0f * sc;
+        if (by + barH > H - 8.0f * sc) by = std::max(8.0f * sc, static_cast<float>(selRect_.y) - barH - 10.0f * sc);
 
         ComPtr<ID2D1SolidColorBrush> br;
         rt_->CreateSolidColorBrush(D2D1_COLOR_F{ 0.09f, 0.12f, 0.18f, 0.95f }, br.ReleaseAndGetAddressOf());
         D2D1_RECT_F bar{ bx, by, bx + barW, by + barH };
-        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ bar, 9.0f, 9.0f }, br.Get());
+        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ bar, 10.0f * sc, 10.0f * sc }, br.Get());
 
-        fpsBtnRect_ = D2D1_RECT_F{ bx + 8.0f, by + 5.0f, bx + 84.0f, by + barH - 5.0f };
-        cancelBtnRect_ = D2D1_RECT_F{ bx + 90.0f, by + 5.0f, bx + 148.0f, by + barH - 5.0f };
-        startBtnRect_ = D2D1_RECT_F{ bx + 154.0f, by + 5.0f, bx + barW - 8.0f, by + barH - 5.0f };
+        fpsBtnRect_ = D2D1_RECT_F{ bx + 8.0f * sc, by + 5.0f * sc, bx + 92.0f * sc, by + barH - 5.0f * sc };
+        cancelBtnRect_ = D2D1_RECT_F{ bx + 98.0f * sc, by + 5.0f * sc, bx + 162.0f * sc, by + barH - 5.0f * sc };
+        startBtnRect_ = D2D1_RECT_F{ bx + 168.0f * sc, by + 5.0f * sc, bx + barW - 8.0f * sc, by + barH - 5.0f * sc };
 
         br->SetColor(D2D1_COLOR_F{ 1.0f, 1.0f, 1.0f, 0.12f });
-        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ fpsBtnRect_, 6.0f, 6.0f }, br.Get());
-        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ cancelBtnRect_, 6.0f, 6.0f }, br.Get());
+        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ fpsBtnRect_, 7.0f * sc, 7.0f * sc }, br.Get());
+        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ cancelBtnRect_, 7.0f * sc, 7.0f * sc }, br.Get());
 
         br->SetColor(D2D1_COLOR_F{ 0.90f, 0.19f, 0.34f, 1.0f });
-        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ startBtnRect_, 6.0f, 6.0f }, br.Get());
+        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ startBtnRect_, 7.0f * sc, 7.0f * sc }, br.Get());
 
         wchar_t fpsTxt[32];
         swprintf_s(fpsTxt, L"%d FPS", cfg_.gifFps);
@@ -244,13 +248,14 @@ void RecordOverlay::RenderPicker() {
         rt_->DrawText(L"● 开始录制", 6, uiFont_.Get(), startBtnRect_, br.Get());
     } else if (!cfg_.lastRecordRect.empty() && uiFont_) {
         // Quick pill to reuse last recorded region
-        float pw = 210.0f, ph = 34.0f;
+        const float sc = uiScale_;
+        float pw = 240.0f * sc, ph = 38.0f * sc;
         float px = (W - pw) * 0.5f;
-        float py = 24.0f;
+        float py = 24.0f * sc;
         lastBtnRect_ = D2D1_RECT_F{ px, py, px + pw, py + ph };
         ComPtr<ID2D1SolidColorBrush> br;
         rt_->CreateSolidColorBrush(D2D1_COLOR_F{ 0.09f, 0.12f, 0.18f, 0.92f }, br.ReleaseAndGetAddressOf());
-        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ lastBtnRect_, 17.0f, 17.0f }, br.Get());
+        rt_->FillRoundedRectangle(D2D1_ROUNDED_RECT{ lastBtnRect_, 19.0f * sc, 19.0f * sc }, br.Get());
         wchar_t txt[64];
         swprintf_s(txt, L"使用上次区域 (%d×%d)", cfg_.lastRecordRect.w, cfg_.lastRecordRect.h);
         br->SetColor(D2D1_COLOR_F{ 0.45f, 0.86f, 1.0f, 1.0f });
@@ -264,6 +269,10 @@ void RecordOverlay::RenderPicker() {
 void RecordOverlay::BeginRecording(const RectI& screenRect) {
     DiscardPickerResources();
     if (pickerHwnd_) {
+        if (escHotkeyRegistered_) {
+            UnregisterHotKey(pickerHwnd_, kPickerEscHotkeyId);
+            escHotkeyRegistered_ = false;
+        }
         HWND w = pickerHwnd_;
         pickerHwnd_ = nullptr;
         DestroyWindow(w);
@@ -293,12 +302,15 @@ void RecordOverlay::BeginRecording(const RectI& screenRect) {
     }
 
     // Mini control bar positioned just below or above capture rect
-    int barW = 350, barH = 42;
+    barScale_ = GetMonitorDpiScaleAtPoint({ recordScreenRect_.x + recordScreenRect_.w / 2,
+                                            recordScreenRect_.y + recordScreenRect_.h / 2 });
+    auto S = [this](int px) { return ScalePx(px, barScale_); };
+    int barW = S(376), barH = S(46);
     int barX = std::clamp(recordScreenRect_.x + (recordScreenRect_.w - barW) / 2,
-                          virtualBounds_.x + 8, virtualBounds_.right() - barW - 8);
-    int barY = recordScreenRect_.bottom() + 10;
-    if (barY + barH > virtualBounds_.bottom() - 8) {
-        barY = std::max(virtualBounds_.y + 8, recordScreenRect_.y - barH - 10);
+                          virtualBounds_.x + S(8), virtualBounds_.right() - barW - S(8));
+    int barY = recordScreenRect_.bottom() + S(10);
+    if (barY + barH > virtualBounds_.bottom() - S(8)) {
+        barY = std::max(virtualBounds_.y + S(8), recordScreenRect_.y - barH - S(10));
     }
 
     barHwnd_ = CreateWindowExW(
@@ -309,21 +321,21 @@ void RecordOverlay::BeginRecording(const RectI& screenRect) {
     );
     if (barHwnd_) {
         ExcludeWindowFromCapture(barHwnd_);
-        HRGN rgn = CreateRoundRectRgn(0, 0, barW + 1, barH + 1, 14, 14);
+        HRGN rgn = CreateRoundRectRgn(0, 0, barW + 1, barH + 1, S(14), S(14));
         SetWindowRgn(barHwnd_, rgn, TRUE);
 
-        barFont_ = CreateFontW(15, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+        barFont_ = CreateFontW(S(15), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
 
         btnPause_ = CreateWindowW(L"BUTTON", L"暂停", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                  148, 7, 56, 28, barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnPauseId)),
+                                  S(156), S(8), S(58), S(30), barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnPauseId)),
                                   GetModuleHandleW(nullptr), nullptr);
         btnStop_ = CreateWindowW(L"BUTTON", L"完成并复制", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                                 208, 7, 94, 28, barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnStopId)),
+                                 S(218), S(8), S(104), S(30), barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnStopId)),
                                  GetModuleHandleW(nullptr), nullptr);
         btnCancel_ = CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                   306, 7, 38, 28, barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCancelId)),
+                                   S(326), S(8), S(42), S(30), barHwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnCancelId)),
                                    GetModuleHandleW(nullptr), nullptr);
 
         SendMessageW(btnPause_, WM_SETFONT, reinterpret_cast<WPARAM>(barFont_), TRUE);
@@ -432,6 +444,10 @@ void RecordOverlay::CompleteFinishOnUiThread(RecordOverlayResult* res) {
 void RecordOverlay::Cancel() {
     DiscardPickerResources();
     if (pickerHwnd_) {
+        if (escHotkeyRegistered_) {
+            UnregisterHotKey(pickerHwnd_, kPickerEscHotkeyId);
+            escHotkeyRegistered_ = false;
+        }
         HWND w = pickerHwnd_;
         pickerHwnd_ = nullptr;
         DestroyWindow(w);
@@ -536,7 +552,17 @@ LRESULT RecordOverlay::HandlePickerMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             return 0;
+        case WM_HOTKEY:
+            if (wp == kPickerEscHotkeyId) {
+                Cancel();
+                return 0;
+            }
+            break;
         case WM_DESTROY:
+            if (escHotkeyRegistered_) {
+                UnregisterHotKey(pickerHwnd_, kPickerEscHotkeyId);
+                escHotkeyRegistered_ = false;
+            }
             DiscardPickerResources();
             return 0;
     }
@@ -612,7 +638,10 @@ LRESULT RecordOverlay::HandleBarMessage(UINT msg, WPARAM wp, LPARAM lp) {
             HBRUSH dot = CreateSolidBrush(dotColor);
             HGDIOBJ oldBr = SelectObject(hdc, dot);
             HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-            Ellipse(hdc, 14, 15, 26, 27);
+            int dotD = ScalePx(12, barScale_);
+            int dotX = ScalePx(14, barScale_);
+            int dotY = (rc.bottom - dotD) / 2;
+            Ellipse(hdc, dotX, dotY, dotX + dotD, dotY + dotD);
             SelectObject(hdc, oldBr);
             SelectObject(hdc, oldPen);
             DeleteObject(dot);
@@ -628,13 +657,19 @@ LRESULT RecordOverlay::HandleBarMessage(UINT msg, WPARAM wp, LPARAM lp) {
                            FormatDurationMs(session_.ElapsedMs()).c_str(),
                            session_.CapturedFrames());
             }
-            RECT textRc{ 34, 0, 144, rc.bottom };
+            RECT textRc{ ScalePx(34, barScale_), 0, ScalePx(150, barScale_), rc.bottom };
             DrawTextW(hdc, status, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             EndPaint(barHwnd_, &ps);
             return 0;
         }
         case WM_TIMER:
-            if (wp == kTimerRefreshId) InvalidateRect(barHwnd_, nullptr, FALSE);
+            if (wp == kTimerRefreshId) {
+                if (recording_ && session_.IsAutoStopped()) {
+                    StopAndCopy();
+                    return 0;
+                }
+                InvalidateRect(barHwnd_, nullptr, FALSE);
+            }
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wp)) {

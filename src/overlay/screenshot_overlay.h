@@ -31,6 +31,7 @@ public:
     bool IsActive() const noexcept { return hwnd_ != nullptr; }
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK TextEditSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
 
 private:
     enum class Mode {
@@ -79,6 +80,7 @@ private:
     int HitTestColorSwatch(int x, int y) const;
     int HitTestStrokeWidth(int x, int y) const;
     void HandleToolbarAction(ActionId id);
+    void UpdateCursor(int x, int y);
 
     void StartTextEditor(int imgX, int imgY);
     void CommitTextEditor(bool accept);
@@ -126,6 +128,8 @@ private:
     std::vector<D2D1_RECT_F> swatchRects_;
     std::vector<D2D1_RECT_F> strokeRects_;
     ActionId hoveredBtn_ = ActionId::None;
+    float uiScale_ = 1.0f;
+    bool escHotkeyRegistered_ = false;
     bool closing_ = false;
 };
 
