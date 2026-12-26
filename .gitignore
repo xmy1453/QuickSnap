@@ -1,0 +1,42 @@
+# Build outputs
+build/
+out/
+dist/
+obj/
+
+# Compiled binaries & artifacts
+*.exe
+*.dll
+*.res
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exp
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+
+# Local configuration & captured media
+config.json
+*.gif
+*.png
+*.jpg
+*.jpeg
+
+# IDE / Editor files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# OS generated files
+Thumbs.db
+Desktop.ini
+.DS_Store
